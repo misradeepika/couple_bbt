@@ -124,6 +124,58 @@ The score is deterministic from stored rows and current settings, so History can
 - Settings controls call `saveSettings` on each change. The Save button writes the same fields again.
 - Partner name edits persist on each keystroke.
 
+## To make it production ready
+
+This build is a single-phone prototype. The items below are code and product work in this repo. Do them before anyone relies on the score or before shipping a binary to other people.
+
+### Correctness
+
+- Let a period-start day be saved and cleared without both temperatures. `markPeriodStart` in `src/db/dailyEntries.ts` can insert a row with null temps, and Save in `app/index.tsx` then refuses to write that day.
+- When Period started is turned off, clear `bleeding` on the date that was actually marked. Today the flag is written only for the day open on screen.
+- When units change in Settings, convert stored `tempA` / `tempB`, or freeze the unit after the first saved entry and explain that on screen. Stored numbers are not converted now.
+- Reject dates that are not real calendar days. `formatISODate` in `src/utils/date.ts` only inserts hyphens, so a value like `2026-99-99` can be stored.
+- On update, keep the original `createdAt`. The upsert in `src/db/dailyEntries.ts` writes `Date.now()` into both `createdAt` and `updatedAt`.
+- Make the Today estimate match what the user is looking at. `computeLikelihoodForDate` reads saved rows only, so the panel stays stale until Save. Recompute from the valid draft, or label the panel as the last saved result.
+- In `app/index.tsx` and `app/history.tsx`, call `useFocusEffect` with a function that returns nothing or a cleanup. Both screens currently return the Promise from `refresh()`.
+- Give each point group in `src/ui/TempLineChart.tsx` a `key`. The chart maps SVG fragments without one.
+
+### Data the app already collects
+
+- Show notes on History. They are stored and exported, and the list never renders them.
+- Add a per-day delete. `deleteDailyEntry` exists and no screen calls it.
+- Decide what “Delete all data” means. It clears `daily_entries` only and leaves onboarding and partner settings in AsyncStorage.
+- Drop gender and age, or use them. `PartnerProfile` is saved from Settings and the algorithm never reads it.
+- Add a CSV import, or another restore path. Export is one-way, so a new phone starts empty.
+- Keep a real migration path in `src/db/db.ts`. The schema is `PRAGMA user_version = 1` with a single `if (current < 1)` block. Later column changes need the next version, not an edit to the v1 `CREATE TABLE`.
+- Decide encryption and backup for `couplebbt.db`. It is a plain SQLite file in app storage. These rows are health data.
+
+### Score
+
+- Put the “informational, not medical advice” line on the Today result, next to the percent. Onboarding is the only place that says it.
+- Rewrite the onboarding “How this works” alert so it matches the code. The alert cites Frank & White (1996). `src/algorithm/likelihood.ts` is a separate heuristic (median, MAD, a 0.2°F / 0.12°C sustained rule, a sigmoid, and a 60% cutoff).
+- Treat the constants in that file as a product decision: minimum baseline days, the 60% “likely” cutoff, the sustained-shift bonus, and the °F / °C epsilons. They are not calibrated on outcome data.
+- Ignore or down-weight days the user marks as disrupted (illness, alcohol, poor sleep, travel). Those situations only fit in free-text notes, and notes do not affect the gap.
+- Add a cycle model if the product needs one. A period start is a single `bleeding` flag. There is no cycle length, luteal length, or fertile-window range.
+
+### Two people, two phones
+
+The current app assumes both temperatures are typed on one device. Shipping to couples who each have a phone means new work this repo does not contain:
+
+- Accounts and a way to pair two people.
+- Sync of daily entries, with a rule for who writes which temperature and what happens when both edit the same day.
+- A backend and a privacy policy that cover shared health data.
+
+Confirm that this repo is the one to extend before building that. A separate Tandem design was started outside this repository and is not in this code.
+
+### Ship a binary
+
+- Add an app icon, splash screen, bundle identifier, and `eas.json`. `app.json` has none of these. There is no `ios/` or `android/` project.
+- Remove `web` from `app.json` `platforms`, or make SQLite and CSV sharing work there. Day-to-day use is Expo Go or a simulator.
+- Add a local morning reminder. Nothing in the app schedules a notification.
+- Surface failures: database open, save, and CSV export. Those paths currently have no error UI.
+- Give History `flex: 1` on the column that holds the list so long histories scroll, and show the newest day first.
+- Add tests beyond the three cases in `__tests__/likelihood.test.ts`: cycling partner B, °C thresholds, a one-day spike versus a sustained shift, a missing day inside the window, a bleeding day left out of the baseline, and scores clamped to 0–100. Run them in CI on pull requests.
+
 ## Git
 
 Source remote: `git@github-personal:misradeepika/couple_bbt.git` (`github-personal` is an SSH host alias for GitHub on the machine that created the repo). Public URL, once the GitHub repo is public: https://github.com/misradeepika/couple_bbt
